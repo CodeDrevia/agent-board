@@ -29,7 +29,7 @@
     >
       <span aria-hidden="true">↻</span>
     </button>
-    @if (!chatOpen() && !queuesOpen()) {
+    @if (!chatOpen() && !queuesOpen() && !ideasOpen()) {
       <button
         class="primary"
         type="button"
@@ -43,10 +43,18 @@
       <button
         type="button"
         (click)="showBoard()"
-        [class.active]="!chatOpen() && !archiveOpen() && !queuesOpen()"
-        [attr.aria-pressed]="!chatOpen() && !archiveOpen() && !queuesOpen()"
+        [class.active]="!chatOpen() && !archiveOpen() && !queuesOpen() && !ideasOpen()"
+        [attr.aria-pressed]="!chatOpen() && !archiveOpen() && !queuesOpen() && !ideasOpen()"
       >
         Board
+      </button>
+      <button
+        type="button"
+        (click)="showIdeas()"
+        [class.active]="ideasOpen()"
+        [attr.aria-pressed]="ideasOpen()"
+      >
+        Ideas@if (board.ideas.value().length) { ({{ board.ideas.value().length }}) }
       </button>
       <button
         type="button"
@@ -76,7 +84,7 @@
   </div>
 </header>
 
-@if (!chatOpen() && !queuesOpen()) {
+@if (!chatOpen() && !queuesOpen() && !ideasOpen()) {
   <nav class="filter-bar" aria-label="Board filters">
     <label class="search-field">
       <span class="search-icon" aria-hidden="true">⌕</span>
@@ -200,6 +208,90 @@
   <app-chat [identity]="identity()" />
 } @else if (queuesOpen()) {
   <app-queues />
+} @else if (ideasOpen()) {
+  <main class="archive-view">
+    <header class="archive-header">
+      <div>
+        <h2>Ideas</h2>
+        <p class="subtitle">Unassigned backlog — assign any idea to an agent to promote it to Todo and wake them.</p>
+      </div>
+    </header>
+    <form class="idea-capture" (submit)="submitIdea($event)" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
+      <input
+        type="text"
+        placeholder="New idea title…"
+        [value]="ideaTitle()"
+        (input)="ideaTitle.set($any($event.target).value)"
+        style="flex:2;min-width:220px;"
+        required
+      />
+      <input
+        type="text"
+        placeholder="Repo (e.g. brain, clashboard)"
+        [value]="ideaRepo()"
+        (input)="ideaRepo.set($any($event.target).value)"
+        style="width:150px;"
+      />
+      <input
+        type="text"
+        placeholder="Optional notes"
+        [value]="ideaBody()"
+        (input)="ideaBody.set($any($event.target).value)"
+        style="flex:2;min-width:200px;"
+      />
+      <button type="submit" [disabled]="board.mutationPending()">Add idea</button>
+    </form>
+    <datalist id="handoff-targets-list">
+      <option value="brain"></option>
+      <option value="clashboard"></option>
+      <option value="general"></option>
+      <option value="side"></option>
+      <option value="chatgpt"></option>
+      <option value="alessandro"></option>
+      @for (t of board.targets.value(); track t) {
+        <option [value]="t"></option>
+      }
+    </datalist>
+    <div class="archive-list">
+      @for (task of board.ideas.value(); track task.id) {
+        <article class="archive-row">
+          <div class="archive-context">
+            <strong>#{{ task.id }} {{ task.title }}</strong>
+            <span class="repo-tag">{{ task.repo }}</span>
+            @if (task.body) {
+              <p>{{ task.body }}</p>
+            }
+          </div>
+          <div class="archive-meta" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <input
+              type="text"
+              list="handoff-targets-list"
+              placeholder="Assign to agent…"
+              [value]="handoffTargets()[task.id] ?? ''"
+              (input)="setHandoffTarget(task.id, $any($event.target).value)"
+              style="width:140px;"
+            />
+            <input
+              type="text"
+              placeholder="Handoff note (optional)"
+              [value]="handoffNotes()[task.id] ?? ''"
+              (input)="setHandoffNote(task.id, $any($event.target).value)"
+              style="width:180px;"
+            />
+            <button
+              type="button"
+              (click)="submitHandoff(task)"
+              [disabled]="board.mutationPending() || !(handoffTargets()[task.id] ?? '').trim()"
+            >
+              Assign &amp; Start
+            </button>
+          </div>
+        </article>
+      } @empty {
+        <div class="archive-empty">No ideas yet — capture one above.</div>
+      }
+    </div>
+  </main>
 } @else if (archiveOpen()) {
   <main class="archive-view">
     <header class="archive-header">
