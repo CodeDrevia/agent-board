@@ -154,6 +154,9 @@ export class BoardService {
   /** Lease queues (read-only in the web app). */
   readonly queues = httpResource<Queue[]>(() => `/api/queues`, { defaultValue: [] });
 
+  /** Unassigned backlog ideas (`status = 'idea'`). */
+  readonly ideas = httpResource<Task[]>(() => `/api/tasks?status=idea`, { defaultValue: [] });
+
   constructor() {
     if (this.isBrowser) {
       setInterval(() => this.reloadAll(), POLL_INTERVAL_MS);
@@ -173,9 +176,10 @@ export class BoardService {
     this.threads.reload();
     this.targets.reload();
     this.queues.reload();
+    this.ideas.reload();
   }
 
-  /** Create a new task, then refresh. */
+  /** Create a new task (or idea when `status: 'idea'`), then refresh. */
   async createTask(input: {
     repo: string;
     title: string;
@@ -185,8 +189,17 @@ export class BoardService {
     agent: string;
     target: string;
     due_date: string | null;
+    status?: 'todo' | 'idea';
   }): Promise<void> {
     await this.runMutation(firstValueFrom(this.http.post('/api/tasks', input)));
+  }
+
+  /** Promote an idea to todo or hand off an active task to a new target. */
+  async handoffTask(
+    id: number,
+    input: { target: string; agent: string; note?: string; result?: string; reopen?: boolean },
+  ): Promise<void> {
+    await this.runMutation(firstValueFrom(this.http.post(`/api/tasks/${id}/handoff`, input)));
   }
 
   /** Attempt to claim a task for `agent`. Resolves to `false` on conflict. */

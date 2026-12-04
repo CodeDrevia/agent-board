@@ -76,17 +76,34 @@ export class Board {
   protected readonly archiveOpen = signal(false);
   protected readonly chatOpen = signal(false);
   protected readonly queuesOpen = signal(false);
+  protected readonly ideasOpen = signal(false);
+
+  protected readonly ideaTitle = signal('');
+  protected readonly ideaRepo = signal('global');
+  protected readonly ideaBody = signal('');
+  protected readonly handoffTargets = signal<Record<number, string>>({});
+  protected readonly handoffNotes = signal<Record<number, string>>({});
 
   protected showBoard(): void {
     this.chatOpen.set(false);
     this.archiveOpen.set(false);
     this.queuesOpen.set(false);
+    this.ideasOpen.set(false);
+  }
+
+  protected showIdeas(): void {
+    this.chatOpen.set(false);
+    this.archiveOpen.set(false);
+    this.queuesOpen.set(false);
+    this.ideasOpen.set(true);
+    this.formOpen.set(false);
   }
 
   protected showChat(): void {
     this.chatOpen.set(true);
     this.archiveOpen.set(false);
     this.queuesOpen.set(false);
+    this.ideasOpen.set(false);
     this.formOpen.set(false);
   }
 
@@ -94,6 +111,7 @@ export class Board {
     this.chatOpen.set(false);
     this.archiveOpen.set(true);
     this.queuesOpen.set(false);
+    this.ideasOpen.set(false);
     this.formOpen.set(false);
   }
 
@@ -101,7 +119,56 @@ export class Board {
     this.chatOpen.set(false);
     this.archiveOpen.set(false);
     this.queuesOpen.set(true);
+    this.ideasOpen.set(false);
     this.formOpen.set(false);
+  }
+
+  protected setHandoffTarget(taskId: number, value: string): void {
+    this.handoffTargets.update((m) => ({ ...m, [taskId]: value }));
+  }
+
+  protected setHandoffNote(taskId: number, value: string): void {
+    this.handoffNotes.update((m) => ({ ...m, [taskId]: value }));
+  }
+
+  protected async submitIdea(event: Event): Promise<void> {
+    event.preventDefault();
+    const title = this.ideaTitle().trim();
+    if (!title) return;
+    await this.board.createTask({
+      repo: this.ideaRepo().trim() || 'global',
+      title,
+      body: this.ideaBody().trim(),
+      tags: 'idea',
+      priority: 0,
+      agent: this.identity(),
+      target: '',
+      due_date: null,
+      status: 'idea',
+    });
+    this.ideaTitle.set('');
+    this.ideaBody.set('');
+  }
+
+  protected async submitHandoff(task: Task): Promise<void> {
+    const target = (this.handoffTargets()[task.id] ?? '').trim();
+    if (!target) return;
+    const note = (this.handoffNotes()[task.id] ?? '').trim();
+    await this.board.handoffTask(task.id, {
+      target,
+      agent: this.identity(),
+      note: note || undefined,
+    });
+    this.handoffTargets.update((m) => {
+      const copy = { ...m };
+      delete copy[task.id];
+      return copy;
+    });
+    this.handoffNotes.update((m) => {
+      const copy = { ...m };
+      delete copy[task.id];
+      return copy;
+    });
   }
 
   /** Tasks grouped by status, so each column can read its bucket directly. */

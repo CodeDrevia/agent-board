@@ -10,7 +10,14 @@ import { db, now } from './db';
 import { notifyTaskEvent } from './notify';
 
 /** Lifecycle states a task can be in. */
-export type TaskStatus = 'todo' | 'claimed' | 'in_progress' | 'blocked' | 'done' | 'abandoned';
+export type TaskStatus =
+  | 'idea'
+  | 'todo'
+  | 'claimed'
+  | 'in_progress'
+  | 'blocked'
+  | 'done'
+  | 'abandoned';
 
 /** Known agent runtimes, used only for display/filtering. */
 export type AgentKind = 'claude' | 'codex' | 'other';
@@ -390,7 +397,7 @@ export function listRepos(): string[] {
   return rows.map((r) => r.repo);
 }
 
-/** Create a new task in the `todo` state. */
+/** Create a new task in the `todo` (default) or `idea` state. */
 export function createTask(input: {
   repo?: string;
   title: string;
@@ -400,17 +407,20 @@ export function createTask(input: {
   created_by?: string;
   target?: string;
   due_date?: string | null;
+  status?: 'todo' | 'idea';
 }): Task {
   const ts = now();
+  const initialStatus: TaskStatus = input.status === 'idea' ? 'idea' : 'todo';
   const result = db()
     .prepare(
       `INSERT INTO tasks (repo, title, body, status, tags, priority, created_by, created_at, updated_at,
                           target, due_date)
-       VALUES (@repo, @title, @body, 'todo', @tags, @priority, @created_by, @ts, @ts,
+       VALUES (@repo, @title, @body, @status, @tags, @priority, @created_by, @ts, @ts,
                @target, @due_date)`,
     )
     .run({
-      target: normaliseTarget(input.target),
+      status: initialStatus,
+      target: initialStatus === 'idea' && !input.target ? '' : normaliseTarget(input.target),
       due_date: input.due_date ?? null,
       repo: input.repo?.trim() || 'global',
       title: input.title,
@@ -425,11 +435,11 @@ export function createTask(input: {
     task_id: id,
     agent: input.created_by,
     repo: input.repo?.trim() || 'global',
-    kind: 'created',
+    kind: initialStatus === 'idea' ? 'idea' : 'created',
     message: input.title,
   });
   const created = getTask(id)!;
-  notifyTaskEvent('task.created', created);
+  if (initialStatus !== 'idea') notifyTaskEvent('task.created', created);
   return created;
 }
 
@@ -455,6 +465,7 @@ export type StatusResult =
   | { ok: false; reason: 'invalid_transition'; task: Task };
 
 const STATUS_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
+  idea: ['todo', 'abandoned'],
   todo: ['abandoned'],
   claimed: ['in_progress', 'abandoned'],
   in_progress: ['blocked', 'done', 'abandoned'],
@@ -599,8 +610,66 @@ export function updateTask(
       ts,
     });
   const updated = getTask(id);
-  if (updated && updated.target !== existing.target) notifyTaskEvent('task.retargeted', updated);
+  if (updated && updated.status !== 'idea' && updated.target !== existing.target) {
+    notifyTaskEvent('task.retargeted', updated);
+  }
   return updated;
+}
+
+export type HandoffResult =
+  | { ok: true; task: Task }
+  | { ok: false; reason: 'not_found' }
+  | { ok: false; reason: 'invalid_target' }
+  | { ok: false; reason: 'closed'; task: Task };
+
+/**
+ * Promote an `idea` to `todo` or reassign an active task to a new target.
+ * Atomically clears any existing claim, sets `status = 'todo'`, updates `target`,
+ * optionally records `result`, logs a `handoff` activity entry, and fires `task.retargeted`.
+ */
+export function handoffTask(
+  id: number,
+  input: {
+    target: string;
+    agent?: string;
+    note?: string;
+    result?: string;
+    reopen?: boolean;
+  },
+): HandoffResult {
+  const existing = getTask(id);
+  if (!existing) return { ok: false, reason: 'not_found' };
+  const nextTarget = normaliseTarget(input.target);
+  if (!nextTarget) return { ok: false, reason: 'invalid_target' };
+  if ((existing.status === 'done' || existing.status === 'abandoned') && !input.reopen) {
+    return { ok: false, reason: 'closed', task: existing };
+  }
+  const ts = now();
+  const nextResult = input.result !== undefined ? input.result : existing.result;
+  db()
+    .prepare(
+      `UPDATE tasks
+          SET status = 'todo',
+              claimed_by = NULL,
+              claimed_at = NULL,
+              target = ?,
+              result = ?,
+              updated_at = ?
+        WHERE id = ?`,
+    )
+    .run(nextTarget, nextResult, ts, id);
+  const from = existing.status === 'idea' ? 'idea' : existing.claimed_by || existing.target || 'unassigned';
+  const note = (input.note ?? '').trim();
+  logActivity({
+    task_id: id,
+    agent: input.agent,
+    repo: existing.repo,
+    kind: 'handoff',
+    message: note ? `${from} → ${nextTarget}: ${note}` : `${from} → ${nextTarget}`,
+  });
+  const updated = getTask(id)!;
+  notifyTaskEvent('task.retargeted', updated);
+  return { ok: true, task: updated };
 }
 
 /** Write a task's result (text + links). Anyone signed in may do it; it is logged. */

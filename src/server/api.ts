@@ -57,6 +57,7 @@ import {
   setStatus,
   sendMessage,
   unreadCounts,
+  handoffTask,
   updateTask,
   type AgentKind,
   type TaskStatus,
@@ -77,6 +78,7 @@ import {
 
 /** Valid task statuses accepted from clients. */
 const STATUSES: readonly TaskStatus[] = [
+  'idea',
   'todo',
   'claimed',
   'in_progress',
@@ -320,7 +322,13 @@ export function createApiRouter(): Router {
       res.status(400).json({ error: 'due_date must be YYYY-MM-DD' });
       return;
     }
+    const rawStatus = req.body?.status ? String(req.body.status).trim() : 'todo';
+    if (rawStatus !== 'todo' && rawStatus !== 'idea') {
+      res.status(400).json({ error: 'initial status must be todo or idea' });
+      return;
+    }
     const task = createTask({
+      status: rawStatus,
       target: req.body?.target ? String(req.body.target) : undefined,
       due_date: due,
       repo: req.body?.repo ? String(req.body.repo) : undefined,
@@ -417,6 +425,43 @@ export function createApiRouter(): Router {
       return;
     }
     res.json(task);
+  });
+
+  /**
+   * Hand off / reassign a task (or promote an `idea` to `todo`) for a new target.
+   * Atomically clears any claim, sets status = `todo`, updates `target`, logs a
+   * `handoff` entry, and fires `task.retargeted`.
+   */
+  api.post('/tasks/:id/handoff', (req: Request, res: Response) => {
+    const id = parseId(String(req.params['id']));
+    if (id === null) {
+      res.status(400).json({ error: 'invalid id' });
+      return;
+    }
+    const target = String(req.body?.target ?? '').trim();
+    if (!target) {
+      res.status(400).json({ error: 'target is required' });
+      return;
+    }
+    const resultText = req.body?.result !== undefined ? String(req.body.result) : undefined;
+    if (resultText !== undefined && resultText.length > 16_000) {
+      res.status(400).json({ error: 'result is too long' });
+      return;
+    }
+    const outcome = handoffTask(id, {
+      target,
+      agent: actorFor(principal(res), req.body?.agent),
+      note: req.body?.note ? String(req.body.note) : undefined,
+      result: resultText,
+      reopen: Boolean(req.body?.reopen),
+    });
+    if (!outcome.ok) {
+      if (outcome.reason === 'not_found') res.status(404).json({ error: 'not found' });
+      else if (outcome.reason === 'invalid_target') res.status(400).json({ error: 'target is required' });
+      else res.status(409).json({ error: `cannot hand off ${outcome.task.status} task without reopen=true`, task: outcome.task });
+      return;
+    }
+    res.json(outcome.task);
   });
 
   /** Comments and history of one task, oldest first. */

@@ -5,7 +5,14 @@
  */
 
 /** Lifecycle states a task can be in, in board column order. */
-export type TaskStatus = 'todo' | 'claimed' | 'in_progress' | 'blocked' | 'done' | 'abandoned';
+export type TaskStatus =
+  | 'idea'
+  | 'todo'
+  | 'claimed'
+  | 'in_progress'
+  | 'blocked'
+  | 'done'
+  | 'abandoned';
 
 /** Known agent runtimes. */
 export type AgentKind = 'claude' | 'codex' | 'other';

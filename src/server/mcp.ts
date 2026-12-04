@@ -23,6 +23,7 @@ import {
   parseLinks,
   parsePriority,
   setResult,
+  handoffTask,
   updateTask,
   claimTask,
   commentTask,
@@ -62,6 +63,7 @@ import {
 } from './queues';
 
 const TASK_STATUSES = [
+  'idea',
   'todo',
   'claimed',
   'in_progress',
@@ -73,7 +75,7 @@ const AGENT_KINDS = ['claude', 'codex', 'other'] as const satisfies readonly Age
 
 // Shared argument schemas: one name and one description per concept.
 const STATUS_HELP =
-  'todo = open, nobody on it; claimed = someone took it; in_progress = being worked; ' +
+  'idea = unassigned backlog idea (no webhook); todo = open, nobody on it; claimed = someone took it; in_progress = being worked; ' +
   'blocked = waiting on something; done = finished; abandoned = dropped.';
 const TARGET_HELP =
   'Who the task is for: "orchestrator", "chatgpt", or a person\'s username such as "alessandro" or "lorenzo". Case-insensitive.';
@@ -444,6 +446,34 @@ const BOARD_TOOLS: readonly BoardTool[] = [
                 ? `Task #${task_id} is claimed by ${result.task.claimed_by ?? 'nobody'}, not ${agent}.`
                 : `Task #${task_id} is ${result.task.status}; only claimed, in_progress or blocked tasks can be released.`,
             result,
+          );
+    },
+  }),
+
+  defineTool({
+    name: 'handoff_task',
+    description:
+      'Promote an idea to todo or reassign an active task to another agent/target. Atomically clears any claim, sets status to todo, logs the handoff note, and notifies the new target.',
+    keywords: 'reassign handoff delegate promote idea transfer target',
+    shape: {
+      task_id: taskIdArg(),
+      target: z.string().trim().min(1).max(64).describe(TARGET_HELP),
+      agent: agentArg(),
+      note: z.string().trim().max(4_000).optional().describe('Context for the receiving agent (what is done, what is next).'),
+      result: z.string().max(16_000).optional().describe('Optional partial or intermediate result to store on the task.'),
+      reopen: z.boolean().optional().describe('Set true to reopen and hand off a done/abandoned task.'),
+    },
+    handler: ({ task_id, target, agent, note, result, reopen }) => {
+      const outcome = handoffTask(task_id, { target, agent, note, result, reopen });
+      return outcome.ok
+        ? toolResult({ task: outcome.task })
+        : toolError(
+            outcome.reason === 'not_found'
+              ? `Task #${task_id} was not found.`
+              : outcome.reason === 'invalid_target'
+                ? 'Target is required.'
+                : `Task #${task_id} is ${outcome.task.status}; pass reopen=true to hand it off.`,
+            outcome,
           );
     },
   }),
